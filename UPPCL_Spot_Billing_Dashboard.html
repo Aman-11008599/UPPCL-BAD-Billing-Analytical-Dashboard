@@ -170,12 +170,14 @@ th{background:var(--bg);position:sticky;top:0;cursor:pointer}
 <section class="view" id="view-upload">
   <div class="card">
     <h3>Upload monthly raw data (Excel / CSV)</h3>
-    <div class="hint">One row per division with these columns: Discom, Zone, Circle, Division, Cluster, MRA, Spot_Billable, BILLED, Probe, OCR, MANUAL_BILL, MU_BILLED. Choose the report month first. Uploading the same month again replaces that month's data.</div>
+    <div class="hint">One row per division with these columns: Discom, Zone, Circle, Division, Cluster, MRA, Spot_Billable, BILLED, Probe, OCR, MANUAL_BILL, MU_BILLED. Choose the report month, select the file, then press Submit. Uploading the same month again replaces that month's data.</div>
     <div class="row">
       <div class="field"><label>Report month</label><input type="month" id="upMonth"></div>
+      <button class="btn primary" id="submitBtn">Submit</button>
       <button class="btn" id="tplBtn">⬇ Download upload template (Excel)</button>
     </div>
     <div class="drop" id="drop">Drag &amp; drop the Excel or CSV file here, or <label style="color:var(--accent);cursor:pointer;text-decoration:underline">browse<input type="file" id="fileIn" accept=".xlsx,.xls,.csv" style="display:none"></label></div>
+    <div class="muted" id="pickedFile" style="margin-top:12px">No file selected.</div>
     <div id="uploadMsgs"></div>
   </div>
   <div class="card">
@@ -753,6 +755,24 @@ function downloadReportCSV() {
 }
 </script>
 <script>
+/* ---------- select a file, then Submit (uploads only happen on Submit) ---------- */
+let pendingFiles = [];
+function setPending(files) {
+  pendingFiles = files.filter(f => /\.(xlsx|xls|csv)$/i.test(f.name));
+  $('pickedFile').textContent = pendingFiles.length
+    ? `Selected: ${pendingFiles.map(f => f.name).join(', ')}. Press Submit to upload.`
+    : 'No Excel or CSV file selected.';
+  $('uploadMsgs').innerHTML = '';
+}
+function submitPending() {
+  if (!$('upMonth').value) { $('uploadMsgs').innerHTML = '<div class="msg err">Choose the report month first.</div>'; return; }
+  if (!pendingFiles.length) { $('uploadMsgs').innerHTML = '<div class="msg err">Select an Excel or CSV file first.</div>'; return; }
+  const files = pendingFiles;
+  pendingFiles = [];
+  $('pickedFile').textContent = 'No file selected.';
+  handleFiles(files);
+}
+
 /* ---------- upload template (Excel with the exact column headers + a column guide) ---------- */
 function downloadTemplate() {
   if (typeof XLSX === 'undefined') { alert('The Excel library could not load (internet/CDN blocked?).'); return; }
@@ -786,13 +806,18 @@ function downloadTemplate() {
 }
 
 /* ---------- upload & manage (unchanged behaviour) ---------- */
+/* count rows of one level in a stored report (the file stores divisions plus their zone, cluster and DISCOM totals) */
+function countLevel(s, level) {
+  const rows = (s.division && s.division.length) ? s.division : (s.zone || []);
+  return rows.filter(r => r.level === level).length;
+}
 function renderSnapTable() {
   const ds = dates().slice().reverse();
-  $('snapTbl').innerHTML = `<thead><tr><th>Report month</th><th>Files</th><th>Zones/Clusters</th><th>Divisions</th><th>Saved</th><th></th></tr></thead><tbody>` +
+  $('snapTbl').innerHTML = `<thead><tr><th>Report month</th><th>Files</th><th>Zones / Clusters / DISCOMs</th><th>Divisions</th><th>Saved</th><th></th></tr></thead><tbody>` +
     (ds.map(d => { const s = DB.snapshots[d]; return `<tr>
       <td>${monthLabel(d.slice(0, 7))}</td>
       <td style="text-align:left">${Object.entries(s.fileNames || {}).map(([t, f]) => `<span class="pill">${t}: ${f}</span>`).join(' ') || '—'}</td>
-      <td>${(s.zone || []).length}</td><td>${(s.division || []).length}</td>
+      <td>${countLevel(s, 'zone')} / ${countLevel(s, 'cluster')} / ${countLevel(s, 'discom')}</td><td>${countLevel(s, 'division')}</td>
       <td>${s.savedAt ? new Date(s.savedAt).toLocaleString('en-IN') : '—'}</td>
       <td><button class="btn icon danger" data-del="${d}">Delete</button></td></tr>`; }).join('') || `<tr><td colspan="6" class="muted">Nothing stored yet</td></tr>`) + `</tbody>`;
 }
@@ -866,11 +891,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   ['repMonth', 'repLvl', 'metricSel'].forEach(id => $(id).addEventListener('change', renderReport));
   $('repCsv').addEventListener('click', downloadReportCSV);
   document.querySelectorAll('[data-dl]').forEach(b => b.addEventListener('click', () => downloadChart(b.dataset.dl)));
-  $('fileIn').addEventListener('change', e => { handleFiles([...e.target.files]); e.target.value = ''; });
+  $('fileIn').addEventListener('change', e => { setPending([...e.target.files]); e.target.value = ''; });
   const drop = $('drop');
   ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
-  drop.addEventListener('drop', e => handleFiles([...e.dataTransfer.files].filter(f => /\.(xlsx|xls|csv)$/i.test(f.name))));
+  drop.addEventListener('drop', e => setPending([...e.dataTransfer.files]));
+  $('submitBtn').addEventListener('click', submitPending);
   $('snapTbl').addEventListener('click', e => { const d = e.target.dataset.del; if (d) deleteSnapshot(d); });
   $('expBtn').addEventListener('click', exportBackup);
   $('impIn').addEventListener('change', e => { if (e.target.files[0]) importBackup(e.target.files[0]); e.target.value = ''; });
